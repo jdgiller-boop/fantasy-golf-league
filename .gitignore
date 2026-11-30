@@ -3,3 +3,4 @@ node_modules/
 .dev.vars
 test/MODE
 test/*.png
+__pycache__/
