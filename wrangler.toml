@@ -9,7 +9,7 @@ binding = "ASSETS"
 [[d1_databases]]
 binding = "DB"
 database_name = "fml"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "3aa46a2f-2c00-4352-8e4d-5959b8ee11f4"
 
 # Check ESPN every 15 minutes Thu-Mon (UTC), and every 3 hours Tuesday for late payouts.
 [triggers]
