@@ -1,0 +1,6 @@
+{
+  "name": "fairway-money-league",
+  "private": true,
+  "scripts": { "dev": "wrangler dev --local", "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "^3.114.0" }
+}
