@@ -26,6 +26,7 @@ export default {
         if (!pinOk(env, pin)) return json({ error: "bad_pin" }, 403);
         return json(await syncScores(env, { force: true }));
       }
+      if (url.pathname === "/api/espn-test" && req.method === "GET") return await espnTest(url, env);
       if (url.pathname.startsWith("/api/")) return json({ error: "not_found" }, 404);
       return env.ASSETS.fetch(req);
     } catch (e) {
@@ -250,4 +251,28 @@ export function parseLeaderboard(lb, w, prev) {
     return { status, round, espnId: ev.id, event: ev.name, purse: ev.purse || null, golfers, completedAt: firstSeen, updatedAt: new Date().toISOString() };
   }
   return { status, round, espnId: ev.id, event: ev.name, purse: ev.purse || null, golfers, updatedAt: new Date().toISOString() };
+}
+
+/* ---------------- read-only parser check against ESPN's live feed (saves nothing) ---------------- */
+async function espnTest(url, env) {
+  const base = env.ESPN_BASE || null;
+  const sb = await espn(base ? base + "/scoreboard" : ESPN_SCOREBOARD);
+  const events = (sb.events || []).map(e => ({ id: e.id, name: e.name, date: e.date, purse: e.purse || null,
+    state: e.status && e.status.type && e.status.type.state, detail: e.status && e.status.type && e.status.type.description }));
+  const pick = url.searchParams.get("event") || ([...events].sort((x, y) => (y.purse || 0) - (x.purse || 0))[0] || {}).id;
+  if (!pick) return json({ events, note: "no events on ESPN's scoreboard" });
+  const lb = await espn(base ? `${base}/leaderboard?event=${pick}` : `${ESPN_LEADERBOARD}?event=${encodeURIComponent(pick)}`);
+  const parsed = parseLeaderboard(lb, { team: false }, null);
+  const comp = (((lb.events || [])[0] || {}).competitions || [])[0] || {};
+  const c0 = (comp.competitors || [])[0] || null;
+  const rows = parsed ? Object.entries(parsed.golfers).map(([id, g]) => ({ id, inPool: !!SEED.pool[id], ...g }))
+    .sort((a, b) => (a.pos ?? 999) - (b.pos ?? 999)) : [];
+  return json({
+    checkedAt: new Date().toISOString(), events, event: pick,
+    status: parsed && parsed.status, round: parsed && parsed.round, purse: parsed && parsed.purse,
+    counts: { golfers: rows.length, matchedToPool: rows.filter(r => r.inPool).length, withPosition: rows.filter(r => r.pos).length,
+      withToday: rows.filter(r => r.today != null).length, withThru: rows.filter(r => r.thru != null).length, withMoney: rows.filter(r => typeof r.money === "number").length },
+    leaderboard: rows,
+    rawFirstCompetitor: c0 && { status: c0.status, score: c0.score, linescores: (c0.linescores || []).map(l => ({ period: l.period, value: l.value, displayValue: l.displayValue })), earnings: c0.earnings, athlete: c0.athlete && c0.athlete.displayName },
+  });
 }
