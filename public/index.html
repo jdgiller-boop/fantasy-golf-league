@@ -334,7 +334,7 @@ function askPin(then){
   let box=document.getElementById("pin-box");
   if(!box){
     box=document.createElement("form"); box.id="pin-box"; box.className="card pad pin-box";
-    box.innerHTML=`<h3 class="card-title">League PIN</h3><p class="note" style="margin:0 0 10px">Ask Jonah for the league PIN. You only enter it once on this device.</p>
+    box.innerHTML=`<h3 class="card-title">League PIN</h3><p class="note" style="margin:0 0 10px">This league needs a PIN to save changes. Ask Jonah for it. You only enter it once on this device.</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><input type="password" id="pin-input" inputmode="numeric" autocomplete="off" aria-label="League PIN"><button class="btn" type="submit">Save PIN</button><button class="btn ghost" type="button" id="pin-cancel">Cancel</button></div>
       <p class="note" id="pin-msg" role="status" style="margin:8px 0 0"></p>`;
     document.body.appendChild(box);
@@ -349,7 +349,6 @@ function askPin(then){
 let busy=false;
 async function commit(mutate, okMsg, _retry){
   if(busy && !_retry) return;
-  if(!getPin()){ askPin(()=>commit(mutate, okMsg)); return; }
   busy=true;
   const next = JSON.parse(JSON.stringify(STATE));
   try{ mutate(next); }catch(e){ busy=false; toast(e.message||String(e)); return; }

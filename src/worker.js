@@ -58,7 +58,8 @@ async function loadResults(env) {
 async function getMeta(env, k) { const r = await env.DB.prepare("SELECT v FROM meta WHERE k=?").bind(k).first(); return r ? r.v : null; }
 async function setMeta(env, k, v) { await env.DB.prepare("INSERT INTO meta (k,v) VALUES (?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v").bind(k, v).run(); }
 
-function pinOk(env, pin) { return !!env.LEAGUE_PIN && typeof pin === "string" && pin.trim() === String(env.LEAGUE_PIN).trim(); }
+// No LEAGUE_PIN set = open league (anyone with the link can save). Set the secret to require a PIN.
+function pinOk(env, pin) { if (!env.LEAGUE_PIN) return true; return typeof pin === "string" && pin.trim() === String(env.LEAGUE_PIN).trim(); }
 
 async function getState(env, ctx) {
   await ensureDb(env);

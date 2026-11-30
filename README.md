@@ -7,13 +7,13 @@ Everything runs on Cloudflare's free plan:
 - **Site and API**: one Cloudflare Worker (`src/worker.js`) that also serves `public/index.html`.
 - **Database**: Cloudflare D1, which holds the draft, rosters, lineups, waivers and weekly results.
 - **Live scores**: pulled from ESPN's public PGA Tour feed whenever someone has the page open (at most once a minute), and every 15 minutes from Thursday through Monday by a timer. Final payouts are recorded once ESPN posts them. If ESPN never posts them, the week is finalized on estimated payouts after 48 hours.
-- **Saves** need the league PIN. Anyone with the link can look, but only people with the PIN can change anything.
+- **Saves** are open to anyone with the link. To require a PIN instead, add a `LEAGUE_PIN` secret in the Worker's settings. The page then asks for it once per device.
 
 ## One-time setup (Cloudflare dashboard)
 
 1. **Create the database.** Go to Workers & Pages → D1 SQL Database → Create, and name it `fml`. Copy its **Database ID** into `wrangler.toml` (replacing `REPLACE_WITH_D1_DATABASE_ID`), then commit.
 2. **Create the Worker from this repo.** Go to Workers & Pages → Create → Import a repository, pick this GitHub repo, and deploy with the default settings. The build command can be blank, and the deploy command is `npx wrangler deploy`.
-3. **Set the league PIN.** In the Worker, go to Settings → Variables and Secrets → Add, and create a secret named `LEAGUE_PIN` with any value you like. Share it with the league.
+3. **(Optional) Require a PIN.** In the Worker, go to Settings → Variables and Secrets → Add, and create a secret named `LEAGUE_PIN`. Without it, anyone with the link can save.
 4. **Open the site** at the `*.workers.dev` URL Cloudflare shows you. The database tables are created and seeded on the first visit.
 
 Every push to `main` redeploys automatically.
