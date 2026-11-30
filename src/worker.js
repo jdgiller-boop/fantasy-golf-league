@@ -4,7 +4,8 @@
 import SEED from "./seed.json";
 
 const ESPN_SCOREBOARD = "https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard";
-const ESPN_LEADERBOARD = "https://site.web.api.espn.com/apis/site/v2/sports/golf/leaderboard";
+// ESPN publishes the leaderboard on two hosts. Try each as-is (honestly identified, no disguise).
+const ESPN_LEADERBOARDS = ["https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard", "https://site.web.api.espn.com/apis/site/v2/sports/golf/leaderboard"];
 const LIVE_TTL_MS = 60 * 1000;           // refresh live scores at most once a minute
 const FINALIZE_AFTER_MS = 48 * 3600e3;   // if ESPN never posts earnings, finalize on estimates after 48h
 
@@ -125,9 +126,22 @@ function liveWeek(schedule, now) {
 
 /* ---------------- ESPN sync ---------------- */
 async function espn(url) {
-  const r = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (fantasy-golf-league)", accept: "application/json" }, cf: { cacheTtl: 30 } });
-  if (!r.ok) throw new Error("espn " + r.status + " " + url);
+  const r = await fetch(url, { headers: { "user-agent": "fantasy-golf-league (8-person private league; https://fantasy-golf-league.jdgiller.workers.dev)", accept: "application/json" }, cf: { cacheTtl: 30 } });
+  if (!r.ok) throw new Error("espn " + r.status + " " + url.split("?")[0]);
   return r.json();
+}
+// One event's leaderboard: each ESPN host in turn; if both refuse, the scoreboard's own competitor list.
+async function leaderboardFor(env, eventId, sb) {
+  const base = env.ESPN_BASE || null, tried = [];
+  if (base) return { lb: await espn(`${base}/leaderboard?event=${eventId}`), source: "mock", tried };
+  for (const u of ESPN_LEADERBOARDS) {
+    try { const lb = await espn(`${u}?event=${encodeURIComponent(eventId)}`); tried.push(u + " ok"); return { lb, source: u, tried }; }
+    catch (e) { tried.push(String(e.message || e)); }
+  }
+  const sbEv = sb && (sb.events || []).find(e => String(e.id) === String(eventId));
+  const n = sbEv && sbEv.competitions && sbEv.competitions[0] && (sbEv.competitions[0].competitors || []).length;
+  if (n) { tried.push("scoreboard fallback"); return { lb: { events: [sbEv] }, source: "scoreboard", tried }; }
+  throw new Error("no ESPN leaderboard source worked: " + tried.join("; "));
 }
 
 export async function syncScores(env, { force }) {
@@ -151,7 +165,7 @@ export async function syncScores(env, { force }) {
     const ev = cands[0];
     const prev = existing[w.wk];
     if (prev && prev.status === "final") continue;
-    const lb = await espn(base ? `${base}/leaderboard?event=${ev.id}` : `${ESPN_LEADERBOARD}?event=${encodeURIComponent(ev.id)}`);
+    const { lb } = await leaderboardFor(env, ev.id, sb);
     const parsed = parseLeaderboard(lb, w, prev);
     if (!parsed) continue;
     await env.DB.prepare("INSERT INTO results (wk,json,updated_at) VALUES (?,?,?) ON CONFLICT(wk) DO UPDATE SET json=excluded.json, updated_at=excluded.updated_at")
@@ -165,7 +179,7 @@ export async function syncScores(env, { force }) {
     if (done.has(w.wk) || !prev || prev.status === "final" || !prev.espnId) continue;
     if (Date.now() < weekWindow(w)[1] - DAY) continue; // still this week's normal flow
     if (Date.now() > weekWindow(w)[1] + 10 * DAY) continue; // give up after ~10 days
-    const lb = await espn(base ? `${base}/leaderboard?event=${prev.espnId}` : `${ESPN_LEADERBOARD}?event=${encodeURIComponent(prev.espnId)}`);
+    const { lb } = await leaderboardFor(env, prev.espnId, null);
     const parsed = parseLeaderboard(lb, w, prev);
     if (!parsed) continue;
     await env.DB.prepare("UPDATE results SET json=?, updated_at=? WHERE wk=?").bind(JSON.stringify(parsed), new Date().toISOString(), w.wk).run();
@@ -261,14 +275,16 @@ async function espnTest(url, env) {
     state: e.status && e.status.type && e.status.type.state, detail: e.status && e.status.type && e.status.type.description }));
   const pick = url.searchParams.get("event") || ([...events].sort((x, y) => (y.purse || 0) - (x.purse || 0))[0] || {}).id;
   if (!pick) return json({ events, note: "no events on ESPN's scoreboard" });
-  const lb = await espn(base ? `${base}/leaderboard?event=${pick}` : `${ESPN_LEADERBOARD}?event=${encodeURIComponent(pick)}`);
+  let lb, source, tried;
+  try { ({ lb, source, tried } = await leaderboardFor(env, pick, sb)); }
+  catch (e) { return json({ checkedAt: new Date().toISOString(), events, event: pick, error: String(e.message || e) }); }
   const parsed = parseLeaderboard(lb, { team: false }, null);
   const comp = (((lb.events || [])[0] || {}).competitions || [])[0] || {};
   const c0 = (comp.competitors || [])[0] || null;
   const rows = parsed ? Object.entries(parsed.golfers).map(([id, g]) => ({ id, inPool: !!SEED.pool[id], ...g }))
     .sort((a, b) => (a.pos ?? 999) - (b.pos ?? 999)) : [];
   return json({
-    checkedAt: new Date().toISOString(), events, event: pick,
+    checkedAt: new Date().toISOString(), events, event: pick, source, tried,
     status: parsed && parsed.status, round: parsed && parsed.round, purse: parsed && parsed.purse,
     counts: { golfers: rows.length, matchedToPool: rows.filter(r => r.inPool).length, withPosition: rows.filter(r => r.pos).length,
       withToday: rows.filter(r => r.today != null).length, withThru: rows.filter(r => r.thru != null).length, withMoney: rows.filter(r => typeof r.money === "number").length },
