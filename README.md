@@ -6,7 +6,7 @@ Everything runs on Cloudflare's free plan:
 
 - **Site and API**: one Cloudflare Worker (`src/worker.js`) that also serves `public/index.html`.
 - **Database**: Cloudflare D1, which holds the draft, rosters, lineups, waivers and weekly results.
-- **Live scores**: pulled from ESPN's public PGA Tour feed whenever someone has the page open (at most once a minute), and every 15 minutes from Thursday through Monday by a timer. Final payouts are recorded once ESPN posts them. If ESPN never posts them, the week is finalized on estimated payouts after 48 hours.
+- **Live scores**: ESPN only serves its golf feed to browsers, so the page loads the leaderboard from ESPN in the viewer's own browser (about once a minute while it's open during play) and saves the results to D1 through `/api/results` for everyone to share. If nobody opens the site during an event, the next visit within about two weeks fills that week in. Final payouts are recorded once ESPN posts them. If ESPN never posts them, the week is finalized on estimated payouts 48 hours after the final round.
 - **Saves** are open to anyone with the link. To require a PIN instead, add a `LEAGUE_PIN` secret in the Worker's settings. The page then asks for it once per device.
 
 ## One-time setup (Cloudflare dashboard)
@@ -22,9 +22,9 @@ Every push to `main` redeploys automatically.
 
 - Page: edit `src/page.template.html`, then run `python3 build.py` to rebuild `public/index.html` (it fills in the payout tables from `curves.py`).
 - Preseason data (owners, golfer pool, schedule, purses): `build_state.py` makes `src/seed.json`. The seed is only used the first time, when the database is empty.
-- Local testing: `npx wrangler dev --local --var LEAGUE_PIN:1234 --var ESPN_BASE:http://127.0.0.1:8788` with `node test/mock_espn.mjs` running a fake ESPN feed (switch `test/MODE` between `in` and `post`).
+- Local testing: `npx wrangler dev --local` plus `node test/mock_espn.mjs`, which runs a fake ESPN feed (switch `test/MODE` between `in` and `post`). Point the page at it with `window.__ESPN_BASE`, as `test/browser_scores.mjs` does.
 
 ## Notes
 
-- ESPN's feed is public but unofficial, so ESPN can change it without notice. If it breaks, the site keeps showing the last good scores. The parser is `parseLeaderboard` in `src/worker.js`.
+- ESPN's feed is public but unofficial, so ESPN can change it without notice. If it breaks, the site keeps showing the last good scores. The parser is `parseLeaderboard` in `src/page.template.html`. Run `await __fglCheck()` in the browser console on the live site to test it against ESPN's current event.
 - Live money is an estimate from each golfer's position, ties, the event's purse, and that type of event's payout split (full-field, Signature with or without a cut, THE PLAYERS, each major, the TOUR Championship). Final results use actual earnings.

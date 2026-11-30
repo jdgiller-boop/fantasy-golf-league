@@ -8,7 +8,7 @@ const comp = (name, posText, toPar, status, thru, period, today, earnings = 0) =
 });
 http.createServer((req, res) => {
   const u = new URL(req.url, "http://x"); const m = mode(); const post = m === "post";
-  res.setHeader("content-type", "application/json");
+  res.setHeader("content-type", "application/json"); res.setHeader("access-control-allow-origin", "*");
   if (u.pathname === "/scoreboard") return res.end(JSON.stringify({ events: [
     { id: "401900001", name: "The American Express", date: "2027-01-21T15:00Z", purse: 9200000 },
     { id: "401900002", name: "Opposite Field Open", date: "2027-01-21T15:00Z", purse: 4000000 } ] }));

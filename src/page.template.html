@@ -198,7 +198,7 @@
   <section class="tabpanel" id="tab-waivers"></section>
   <section class="tabpanel" id="tab-schedule"></section>
 </main>
-<footer>Fantasy Golf League · live scores from ESPN's public PGA Tour leaderboard, refreshed about every minute during play · <span id="sync-foot"></span></footer>
+<footer>Fantasy Golf League · live scores from ESPN's PGA Tour leaderboard, refreshed about every minute while the site is open during play · <span id="sync-foot"></span></footer>
 
 <script>
 (function(){
@@ -368,6 +368,109 @@ async function commit(mutate, okMsg, _retry){
     toast(body.message||"Couldn't save. Try again.");
   }catch(e){ STATE=prevState; renderAll(); busy=false; toast("Couldn't reach the league server. Check your connection."); }
 }
+
+/* ---------- live scores: loaded from ESPN in this browser, shared via /api/results ---------- */
+const ESPN = (typeof window.__ESPN_BASE === "string") ? {
+    scoreboard: window.__ESPN_BASE + "/scoreboard", leaderboard: id => window.__ESPN_BASE + "/leaderboard?event=" + id }
+  : { scoreboard: "https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard",
+      leaderboard: id => "https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard?event=" + encodeURIComponent(id) };
+const DAYMS = 864e5, FINALIZE_AFTER = 48*3600e3, SCORE_TTL = 60e3;
+const NICK = { nico:"nicolas", sam:"samuel", ben:"benjamin", johnny:"john", rico:"richard", zach:"zachary", matt:"matthew", mike:"michael", tom:"thomas", alex:"alexander", chris:"christopher", nick:"nicholas" };
+function slugName(n){ return String(n||"").normalize("NFKD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/ø/g,"o").replace(/[^a-z0-9]/g,""); }
+function poolIdFor(name){
+  const s=slugName(name); if(STATE.pool[s]) return s;
+  const parts=String(name).normalize("NFKD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/ø/g,"o").split(/\s+/).filter(Boolean);
+  if(parts.length>=2){
+    const first=parts[0].replace(/[^a-z]/g,""), last=slugName(parts.slice(1).join("")), full=NICK[first]||first;
+    for(const k of Object.keys(STATE.pool)){
+      if(!k.endsWith(last)) continue; const pf=k.slice(0,k.length-last.length);
+      if(pf===full||pf===first||NICK[pf]===full||NICK[pf]===first) return k;
+    }
+  }
+  return s;
+}
+const toInt = v => { if(v==null) return null; const s=String(v).trim(); if(s==="E") return 0; const n=parseInt(s.replace("+",""),10); return Number.isFinite(n)?n:null; };
+function parseLeaderboard(lb, w, prev){
+  const ev=(lb.events||[])[0]; if(!ev) return null;
+  const comp=(ev.competitions||[])[0]; if(!comp) return null;
+  const st=(ev.status&&ev.status.type)||(comp.status&&comp.status.type)||{};
+  const state=st.state||"pre", cs=comp.competitors||[];
+  const base={ espnId:String(ev.id), event:ev.name, purse:ev.purse||null };
+  if(state==="pre"||!cs.length) return Object.assign(base,{status:"upcoming",round:"Not started",golfers:{}});
+  const posCount={};
+  const rows=cs.map(c=>{ const s=c.status||{}; return {c,s,t:(s.type&&s.type.name)||"",posText:(s.position&&s.position.displayName)||""}; });
+  rows.forEach(r=>{ if(/^T?\d+$/.test(r.posText)) posCount[r.posText]=(posCount[r.posText]||0)+1; });
+  const golfers={}; let maxRound=0, anyEarnings=false;
+  for(const {c,s,t,posText} of rows){
+    const people = w.team && c.roster ? c.roster.map(p=>p.athlete||p) : [c.athlete||{}];
+    let status="in";
+    if(/CUT/.test(t)) status="cut"; else if(/WD|WITHDRAW/.test(t)) status="wd"; else if(/DQ|DISQ/.test(t)) status="dq";
+    else if(/FINISH|FINAL/.test(t)||state==="post") status="done";
+    const pos=/^T?\d+$/.test(posText)?parseInt(posText.replace("T",""),10):null;
+    const period=s.period||0; maxRound=Math.max(maxRound,period);
+    const ls=(c.linescores||[]).find(l=>l.period===period);
+    const thru = s.displayThru==="F"||s.thru===18 ? "F" : (s.thru!=null ? s.thru : (s.displayThru||null));
+    const earnings=Number(c.earnings||0); if(earnings>0) anyEarnings=true;
+    for(const a of people){
+      const name=a.displayName||a.fullName||[a.firstName,a.lastName].filter(Boolean).join(" "); if(!name) continue;
+      const out=["cut","wd","dq"].includes(status);
+      const g={ name, pos: out?null:pos, posText: status==="cut"?"CUT":status==="wd"?"WD":status==="dq"?"DQ":posText,
+        toPar: toInt(c.score&&(c.score.displayValue??c.score.value)), today: ls?toInt(ls.displayValue):null, thru, status, tieCount: posCount[posText]||1 };
+      if(state==="post"&&earnings>0) g.money=Math.round(w.team&&!c.roster?earnings/2:earnings);
+      if(state==="post"&&out) g.money=0;
+      golfers[poolIdFor(name)]=g;
+    }
+  }
+  let status="in", round=maxRound?`Round ${maxRound}`:"In progress";
+  if(st.description&&/suspend|delay/i.test(st.description)) round+=" · "+st.description.toLowerCase();
+  if(state==="post"||st.completed===true){
+    const completedAt=(prev&&prev.completedAt)||new Date(nowMs()).toISOString();
+    if(anyEarnings){ status="final"; round="Final"; }
+    else if(nowMs()-Date.parse(completedAt)>FINALIZE_AFTER){ status="final"; round="Final (estimated payouts)"; }
+    else round="Final round complete · awaiting payouts";
+    return Object.assign(base,{status,round,golfers,completedAt});
+  }
+  return Object.assign(base,{status,round,golfers});
+}
+async function getJSON(u){ const r=await fetch(u,{cache:"no-store"}); if(!r.ok) throw new Error("ESPN "+r.status); return r.json(); }
+// For checking the parser against a real event from the browser console: await __fglCheck("<espn event id>")
+window.__fglCheck = async id => { const sb = id ? null : await getJSON(ESPN.scoreboard); const ev = id || (sb.events||[])[0].id;
+  const p = parseLeaderboard(await getJSON(ESPN.leaderboard(ev)), {team:false}, null); return p && { event:p.event, status:p.status, round:p.round, golfers:Object.keys(p.golfers).length, sample:Object.entries(p.golfers).slice(0,5) }; };
+let scoring=false;
+async function refreshScores(){
+  if(scoring||!STATE) return; scoring=true;
+  try{
+    const now=nowMs(); const todo=[];
+    for(const w of SCHED){
+      const s=Date.parse(w.start+"T00:00:00-05:00"), prev=res(w.wk);
+      if(prev.status==="final") continue;
+      if(now<s-6*3600e3 || now>s+15*DAYMS) continue;              // only this week, or a recent week not yet final
+      if(prev.updatedAt && now-Date.parse(prev.updatedAt)<SCORE_TTL) continue; // someone just refreshed it
+      todo.push(w);
+    }
+    if(!todo.length) return;
+    let sb=null;
+    for(const w of todo){
+      const prev=(STATE.results||{})[w.wk];
+      let id=prev&&prev.espnId;
+      if(!id){
+        if(!sb) sb=await getJSON(ESPN.scoreboard);
+        const s=Date.parse(w.start+"T00:00:00-05:00");
+        const c=(sb.events||[]).filter(e=>{ const d=Date.parse(e.date); return d>=s-DAYMS && d<=s+5*DAYMS; }).sort((a,b)=>(b.purse||0)-(a.purse||0));
+        if(!c.length) continue; id=c[0].id;   // biggest purse = main event, not the opposite-field one
+      }
+      const parsed=parseLeaderboard(await getJSON(ESPN.leaderboard(id)), w, prev);
+      if(!parsed) continue;
+      if(prev&&prev.status!=="upcoming"&&parsed.status==="upcoming") continue;
+      parsed.updatedAt=new Date(nowMs()).toISOString();
+      STATE.results=STATE.results||{}; STATE.results[w.wk]=parsed; STATE.updatedAt=parsed.updatedAt;
+      fetch("/api/results",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wk:w.wk,result:parsed})}).catch(()=>{});
+    }
+    renderAll();
+  }catch(e){ console.log("score refresh failed:", e.message||e); }
+  finally{ scoring=false; }
+}
+
 /* two-tap confirm (browser confirm() is blocked in the viewer) */
 function armed(btn, label, fn){
   if(btn.dataset.armed){ fn(); return; }
@@ -703,8 +806,9 @@ let startTab="home"; try{ startTab=sessionStorage.getItem("fml27_tab")||"home"; 
   catch(e){ document.querySelector("main").innerHTML='<div class="card empty">Couldn\'t load the league. Refresh to try again.</div>'; return; }
   if(!document.getElementById("tab-"+startTab)) startTab="home";
   showTab(startTab);
-  setInterval(async()=>{ if(busy||document.hidden||!anyLive()) return; try{ await load(); renderAll(); }catch(e){} }, 60000);
-  document.addEventListener("visibilitychange",async()=>{ if(!document.hidden&&!busy){ try{ await load(); renderAll(); }catch(e){} } });
+  refreshScores();
+  setInterval(async()=>{ if(busy||document.hidden) return; try{ await load(); renderAll(); }catch(e){} refreshScores(); }, 60000);
+  document.addEventListener("visibilitychange",async()=>{ if(!document.hidden&&!busy){ try{ await load(); renderAll(); }catch(e){} refreshScores(); } });
 })();
 })();
 </script>
