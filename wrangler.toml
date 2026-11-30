@@ -1,4 +1,4 @@
-name = "fairway-money-league"
+name = "fantasy-golf-league"
 main = "src/worker.js"
 compatibility_date = "2025-06-01"
 

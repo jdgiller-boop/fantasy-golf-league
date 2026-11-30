@@ -1,4 +1,4 @@
-// Fairway Money League — Cloudflare Worker
+// Fantasy Golf League — Cloudflare Worker
 // Serves the site (public/), stores league state in D1, and pulls live PGA Tour
 // leaderboards from ESPN's public JSON feed, on page load (cached ~60s) and on a cron.
 import SEED from "./seed.json";
@@ -123,7 +123,7 @@ function liveWeek(schedule, now) {
 
 /* ---------------- ESPN sync ---------------- */
 async function espn(url) {
-  const r = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (fairway-money-league)", accept: "application/json" }, cf: { cacheTtl: 30 } });
+  const r = await fetch(url, { headers: { "user-agent": "Mozilla/5.0 (fantasy-golf-league)", accept: "application/json" }, cf: { cacheTtl: 30 } });
   if (!r.ok) throw new Error("espn " + r.status + " " + url);
   return r.json();
 }

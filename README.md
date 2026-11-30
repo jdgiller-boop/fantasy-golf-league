@@ -1,4 +1,4 @@
-# Fairway Money League
+# Fantasy Golf League
 
 Fantasy golf for 8 friends. Draft 6 golfers, start 4 each week, and score the real prize money they win. The regular season runs 29 weeks of 2027 PGA Tour events, then the top 6 play a 3-week playoff in which seeds 1 and 2 get byes.
 

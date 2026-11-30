@@ -1,4 +1,4 @@
-"""Build the initial 2027 league state for the Fairway Money League page."""
+"""Build the initial 2027 league state for the Fantasy Golf League page."""
 import json, re, unicodedata
 from datetime import date, datetime, timedelta, timezone
 
