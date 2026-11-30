@@ -11,11 +11,14 @@ http.createServer((req, res) => {
   res.setHeader("content-type", "application/json"); res.setHeader("access-control-allow-origin", "*");
   if (u.pathname === "/scoreboard") return res.end(JSON.stringify({ events: [
     { id: "401900001", name: "The American Express", date: "2027-01-21T15:00Z", purse: 9200000 },
-    { id: "401900002", name: "Opposite Field Open", date: "2027-01-21T15:00Z", purse: 4000000 } ] }));
+    { id: "401900002", name: "Opposite Field Open", date: "2027-01-21T15:00Z", purse: 4000000 },
+    { id: "401850982", name: "Hero World Challenge", date: "2026-12-03T05:00Z", purse: null } ] }));
   if (u.pathname === "/leaderboard") {
-    if (u.searchParams.get("event") !== "401900001") return res.end(JSON.stringify({ events: [] }));
+    const evId = u.searchParams.get("event");
+    if (!["401900001", "401850982"].includes(evId)) return res.end(JSON.stringify({ events: [] }));
+    const evName = evId === "401850982" ? "Hero World Challenge" : "The American Express";
     const st = post ? "STATUS_FINISH" : "STATUS_IN_PROGRESS";
-    return res.end(JSON.stringify({ events: [{ id: "401900001", name: "The American Express", purse: 9200000,
+    return res.end(JSON.stringify({ events: [{ id: evId, name: evName, purse: evId === "401850982" ? 0 : 9200000,
       status: { type: { state: post ? "post" : "in", completed: post, description: post ? "Final" : "In Progress" } },
       competitions: [{ competitors: [
         comp("Scottie Scheffler", "1", "-15", st, post ? 18 : 12, post ? 4 : 3, "-6", post ? 1656000 : 0),

@@ -190,6 +190,7 @@
   </nav>
 </div></div>
 
+<div id="demo-banner" hidden style="background:var(--accent);color:var(--surface);text-align:center;padding:7px 12px;font-family:var(--font-display);font-weight:700;font-size:14px">Demo league: test teams on the Hero World Challenge. Nothing here affects the real league.</div>
 <main>
   <section class="tabpanel active" id="tab-home"></section>
   <section class="tabpanel" id="tab-matchups"></section>
@@ -204,6 +205,9 @@
 (function(){
 "use strict";
 let STATE = null, VERSION = 0;
+const LG = /^\/demo\/?$/.test(location.pathname) ? "demo" : "main";
+const API = p => p + (LG === "main" ? "" : (p.includes("?") ? "&" : "?") + "lg=" + LG);
+const KEY = k => LG === "main" ? k : k + "_" + LG;
 function nowMs(){ return (typeof window.__FML_NOW === "string") ? Date.parse(window.__FML_NOW) : Date.now(); }
 const ROSTER_SIZE = 6, ACTIVE_MAX = 4, DEFAULT_PURSE = 9600000;
 /* Payout share by finishing position (percent of purse). "standard" is the PGA Tour's full-field chart;
@@ -227,8 +231,8 @@ function gname(id){ const p=STATE.pool[id]; if(p) return p.name; for(const r of 
 function allPool(){ const out=Object.assign({},STATE.pool); for(const r of Object.values(STATE.results||{})) for(const [id,g] of Object.entries(r.golfers||{})) if(!out[id]&&g.name) out[id]={name:g.name,rank:null}; return out; }
 
 /* ---------- identity ---------- */
-function myId(){ try{ const v=localStorage.getItem("fml27_team"); return team(v)?v:null; }catch(e){ return null; } }
-function setMy(id){ try{ id?localStorage.setItem("fml27_team",id):localStorage.removeItem("fml27_team"); }catch(e){} }
+function myId(){ try{ const v=localStorage.getItem(KEY("fml27_team")); return team(v)?v:null; }catch(e){ return null; } }
+function setMy(id){ try{ id?localStorage.setItem(KEY("fml27_team"),id):localStorage.removeItem(KEY("fml27_team")); }catch(e){} }
 function isCommish(){ return myId()===STATE.commissioner; }
 
 /* ---------- weeks ---------- */
@@ -291,6 +295,7 @@ function standings(){
 function regDone(){ for(let w=1;w<=REG_LAST;w++) if(!isFinal(w)) return false; return true; }
 
 /* ---------- playoffs: top 6, seeds 1-2 bye ---------- */
+function hasPlayoffs(){ return SCHED.some(w=>w.kind!=="reg"); }
 function bracket(){
   const seeds = standings().slice(0,6).map(r=>r.t.id); // seeds[0] = #1
   const seedOf = id => seeds.indexOf(id)+1;
@@ -354,7 +359,7 @@ async function commit(mutate, okMsg, _retry){
   try{ mutate(next); }catch(e){ busy=false; toast(e.message||String(e)); return; }
   const prevState=STATE; STATE=next; renderAll();
   try{
-    const r=await fetch("/api/save",{method:"POST",headers:{"content-type":"application/json"},
+    const r=await fetch(API("/api/save"),{method:"POST",headers:{"content-type":"application/json"},
       body:JSON.stringify({pin:getPin(),version:VERSION,state:{teams:next.teams,draft:next.draft,lineups:next.lineups,transactions:next.transactions}})});
     const body=await r.json().catch(()=>({}));
     if(r.ok){ VERSION=body.version; toast(okMsg||"Saved."); busy=false; return; }
@@ -464,7 +469,7 @@ async function refreshScores(){
       if(prev&&prev.status!=="upcoming"&&parsed.status==="upcoming") continue;
       parsed.updatedAt=new Date(nowMs()).toISOString();
       STATE.results=STATE.results||{}; STATE.results[w.wk]=parsed; STATE.updatedAt=parsed.updatedAt;
-      fetch("/api/results",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wk:w.wk,result:parsed})}).catch(()=>{});
+      fetch(API("/api/results"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wk:w.wk,result:parsed})}).catch(()=>{});
     }
     renderAll();
   }catch(e){ console.log("score refresh failed:", e.message||e); }
@@ -760,12 +765,12 @@ function renderWaivers(){
 /* ================= SCHEDULE ================= */
 function renderSchedule(){
   const el=document.getElementById("tab-schedule");
-  const b=bracket();
+  const b= hasPlayoffs() ? bracket() : {seeds:[],seedOf:()=>0,rounds:[[],[],[]],projected:false,champion:null};
   const gameHtml=(g)=>{ const row=id=>{ if(!id) return `<div class="bk-row"><span class="faint">TBD</span><span></span></div>`;
       const st=weekState(g.w); return `<div class="bk-row ${g.winner===id?"win":""}"><span>#${b.seedOf(id)} ${esc(team(id).name)}</span><span class="mono">${st==="upcoming"?"":fmtMoney(teamWeekMoney(id,g.w))}</span></div>`; };
     return `<div class="bk-game">${row(g.a)}${row(g.b)}</div>`; };
   const champ = b.champion ? `<div class="card pad" style="margin-bottom:16px;text-align:center"><div class="faint" style="font-size:12px;text-transform:uppercase;letter-spacing:.08em">2027 Champion</div><div class="ev" style="font-family:var(--font-display);font-size:24px;font-weight:700">${esc(team(b.champion).name)}</div><div class="muted">${esc(team(b.champion).owner)}</div></div>`:"";
-  const brk=`<div class="card pad" style="margin-bottom:20px"><h3 class="card-title">Playoff bracket ${b.projected?'<span class="tag">Projected</span>':""}</h3>
+  const brk= !hasPlayoffs() ? "" : `<div class="card pad" style="margin-bottom:20px"><h3 class="card-title">Playoff bracket ${b.projected?'<span class="tag">Projected</span>':""}</h3>
     <div class="bracket">
       <div><div class="bk-head">Round 1 · ${esc(wkObj(REG_LAST+1).event)}</div>
         <div class="bk-game"><div class="bk-row"><span>#1 ${esc(team(b.seeds[0]).name)}</span><span class="faint">bye</span></div><div class="bk-row"><span>#2 ${esc(team(b.seeds[1]).name)}</span><span class="faint">bye</span></div></div>
@@ -795,9 +800,11 @@ function renderAll(){
   renderHome(); renderMatchups(); renderMyTeam(); renderDraft(); renderWaivers(); renderSchedule();
   document.getElementById("sync-foot").textContent = STATE.updatedAt ? "scores last synced "+fmtDate(STATE.updatedAt,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})+" ET" : "no scores synced yet";
 }
+if(LG==="demo"){ document.getElementById("demo-banner").hidden=false; document.title="Fantasy Golf League · Demo"; }
 async function load(){
-  const r=await fetch("/api/state",{cache:"no-store"}); if(!r.ok) throw new Error("load "+r.status);
+  const r=await fetch(API("/api/state"),{cache:"no-store"}); if(!r.ok) throw new Error("load "+r.status);
   const body=await r.json(); STATE=body.state; VERSION=body.version; SCHED=STATE.schedule; REG_LAST=SCHED.filter(w=>w.kind==="reg").length;
+  document.getElementById("brand-sub").textContent=`${STATE.season} Season · ${STATE.teams.length} teams · Prize money scoring`;
 }
 function anyLive(){ const n=nowMs(); return SCHED.some(w=>{ const s=Date.parse(w.lockAt); return n>=s && n<=s+5*864e5 && !isFinal(w.wk); }); }
 let startTab="home"; try{ startTab=sessionStorage.getItem("fml27_tab")||"home"; }catch(e){}

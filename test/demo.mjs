@@ -1,0 +1,21 @@
+// Demo league on /demo stays separate from the main league; Hero scores flow into its matchups.
+import { chromium } from "playwright"; import fs from "fs";
+const BASE = "http://localhost:8790", errs = [];
+fs.writeFileSync("test/MODE", "in");
+const b = await chromium.launch({ executablePath: "/usr/bin/google-chrome" });
+const ctx = await b.newContext({ viewport: { width: 1200, height: 900 } });
+await ctx.addInitScript(() => { window.__FML_NOW = "2026-12-04T15:00:00-05:00"; window.__ESPN_BASE = "http://127.0.0.1:8788"; localStorage.setItem("fml27_team_demo", "jonah"); });
+const p = await ctx.newPage(); p.on("pageerror", e => errs.push(e.message));
+const posted = p.waitForResponse(r => r.url().includes("/api/results"));
+await p.goto(BASE + "/demo"); console.log("demo results post:", (await posted).status());
+await p.waitForTimeout(500);
+console.log("banner shown:", await p.isVisible("#demo-banner"), "| sub:", await p.textContent("#brand-sub"));
+await p.click("#tabnav button[data-tab=matchups]"); await p.screenshot({ path: "test/shot_demo_matchups.png", fullPage: true });
+const totals = await p.$$eval(".mm-money", els => els.map(e => e.textContent));
+console.log("matchup totals:", totals.join(" | "));
+await p.click("#tabnav button[data-tab=schedule]"); await p.screenshot({ path: "test/shot_demo_schedule.png" });
+const demo = await (await fetch(BASE + "/api/state?lg=demo")).json(), main = await (await fetch(BASE + "/api/state")).json();
+console.log("demo teams:", demo.state.teams.map(t => t.name).join(", "), "| demo results:", Object.keys(demo.state.results));
+console.log("main untouched:", main.state.draft.status, Object.keys(main.state.results).length, "results", main.state.teams[0].name);
+console.log("ERRORS:", errs.length ? errs : "none");
+await b.close();
