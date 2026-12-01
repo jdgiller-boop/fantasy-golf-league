@@ -165,6 +165,20 @@
   .note{font-size:13px;color:var(--text-faint)}
   footer{text-align:center;color:var(--text-faint);font-size:12.5px;padding:22px 20px;border-top:1px solid var(--rule);max-width:1100px;margin:0 auto}
   .under{color:var(--red)}
+  .plink,.tlink{background:none;border:none;padding:0;margin:0;font:inherit;color:inherit;cursor:pointer;text-align:left;text-decoration:underline;text-decoration-color:var(--rule);text-underline-offset:3px}
+  .plink:hover,.tlink:hover{text-decoration-color:var(--accent);color:var(--accent)}
+  .tlink .team-cell{text-decoration:none}
+  #panel .panel-back{position:fixed;inset:0;background:rgba(10,14,11,.45);z-index:70}
+  #panel .panel{position:fixed;top:0;right:0;bottom:0;width:min(600px,100vw);background:var(--surface);border-left:2px solid var(--border);z-index:71;overflow-y:auto;overscroll-behavior:contain}
+  .panel-head{position:sticky;top:0;background:var(--surface);display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 18px;border-bottom:2px solid var(--border)}
+  .panel-head h2{font-family:var(--font-display);font-size:26px;margin:0;line-height:1.1}
+  .panel-body{padding:16px 18px 40px}
+  .stat-row{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));border:1px solid var(--border);margin:0 0 14px}
+  .stat-row > div{padding:10px 12px;border-right:1px solid var(--rule)} .stat-row > div:last-child{border-right:none}
+  .stat-l{font-size:12px;color:var(--text-muted)}
+  .stat-v{font-family:var(--font-mono);font-weight:600;font-size:19px} .stat-v.sm{font-size:15px;font-family:var(--font-display)}
+  table.mini{border:1px solid var(--border);margin-bottom:6px} table.mini th{font-size:12px;padding:5px 8px} table.mini td{padding:7px 8px;font-size:14px}
+  table.mini .c{text-align:center;font-family:var(--font-mono)}
   .pin-box{position:fixed;left:50%;top:90px;transform:translateX(-50%);z-index:60;width:min(92vw,420px);border:2px solid var(--border)}
   @media (max-width:600px){
     .topbar-inner{padding:10px 12px 0} main{padding:18px 12px 48px}
@@ -265,12 +279,22 @@ function golferMoney(w, id){
 function moneyIsEstimate(w,id){ const g=res(w).golfers[id]; return !!g && typeof g.money!=="number" && !!g.pos && !["cut","wd","dq","out"].includes(g.status); }
 
 /* ---------- lineups ---------- */
+// Lineups do NOT carry over: a team scores only with the lineup it submitted for that week.
 function lineup(tid, w){
-  for(let k=w;k>=1;k--){
-    const l = STATE.lineups[k] && STATE.lineups[k][tid];
-    if(l){ const t=team(tid); return locked(w) ? l.slice() : l.filter(id=>t.roster.includes(id)); }
-  }
-  return [];
+  const l = STATE.lineups[w] && STATE.lineups[w][tid];
+  if(!l) return [];
+  const t=team(tid); return locked(w) ? l.slice() : l.filter(id=>t.roster.includes(id));
+}
+function lineupSubmitted(tid,w){ const l=STATE.lineups[w]&&STATE.lineups[w][tid]; return !!(l&&l.length); }
+function lastLineup(tid,w){ const t=team(tid); for(let k=w-1;k>=1;k--){ const l=STATE.lineups[k]&&STATE.lineups[k][tid]; if(l&&l.length) return l.filter(id=>t.roster.includes(id)); } return []; }
+function teamPlaysWeek(tid,w){
+  if(wkObj(w).kind==="reg") return (STATE.pairings[w]||[]).some(p=>p.includes(tid));
+  return hasPlayoffs() && matchupsFor(w).some(g=>g.a===tid||g.b===tid);
+}
+// weeks that have locked where this team had a matchup but never submitted a lineup
+function missedWeeks(tid){
+  if(STATE.draft.status!=="done") return [];
+  return SCHED.filter(w=>locked(w.wk) && teamPlaysWeek(tid,w.wk) && !lineupSubmitted(tid,w.wk)).map(w=>w.wk);
 }
 function teamWeekMoney(tid,w){ return lineup(tid,w).reduce((s,id)=>s+golferMoney(w,id),0); }
 
@@ -419,7 +443,7 @@ function parseLeaderboard(lb, w, prev){
     for(const a of people){
       const name=a.displayName||a.fullName||[a.firstName,a.lastName].filter(Boolean).join(" "); if(!name) continue;
       const out=["cut","wd","dq"].includes(status);
-      const g={ name, pos: out?null:pos, posText: status==="cut"?"CUT":status==="wd"?"WD":status==="dq"?"DQ":posText,
+      const g={ name, aid: a.id?String(a.id):undefined, pos: out?null:pos, posText: status==="cut"?"CUT":status==="wd"?"WD":status==="dq"?"DQ":posText,
         toPar: toInt(c.score&&(c.score.displayValue??c.score.value)), today: ls?toInt(ls.displayValue):null, thru, status, tieCount: posCount[posText]||1 };
       if(state==="post"&&earnings>0) g.money=Math.round(w.team&&!c.roster?earnings/2:earnings);
       if(state==="post"&&out) g.money=0;
@@ -476,6 +500,113 @@ async function refreshScores(){
   finally{ scoring=false; }
 }
 
+
+/* ---------- side panels: player card and team page ---------- */
+function plink(id){ return `<button class="plink" data-player="${esc(id)}">${esc(gname(id))}</button>`; }
+function closePanel(){ const p=document.getElementById("panel"); if(p){ p.remove(); document.body.style.overflow=""; if(panelReturn) panelReturn.focus(); } }
+let panelReturn=null;
+function openPanel(title, bodyHtml){
+  closePanel(); panelReturn=document.activeElement;
+  const wrap=document.createElement("div"); wrap.id="panel";
+  wrap.innerHTML=`<div class="panel-back" data-close="1"></div><aside class="panel" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+    <div class="panel-head"><h2>${esc(title)}</h2><button class="btn ghost small" data-close="1" aria-label="Close">Close</button></div><div class="panel-body">${bodyHtml}</div></aside>`;
+  document.body.appendChild(wrap); document.body.style.overflow="hidden";
+  wrap.querySelectorAll("[data-close]").forEach(b=>b.onclick=closePanel);
+  wrap.querySelector(".panel .btn").focus();
+  return wrap.querySelector(".panel-body");
+}
+document.addEventListener("keydown",e=>{ if(e.key==="Escape") closePanel(); });
+document.addEventListener("click",e=>{
+  const p=e.target.closest("[data-player]"); if(p){ e.preventDefault(); openPlayer(p.dataset.player); return; }
+  const t=e.target.closest("[data-team]"); if(t){ e.preventDefault(); openTeam(t.dataset.team); }
+});
+
+function leagueWeeksFor(id){ // league weeks this golfer has a result in
+  return SCHED.filter(w=>weekState(w.wk)!=="upcoming" && res(w.wk).golfers[id]).map(w=>({w:w.wk, g:res(w.wk).golfers[id], money:golferMoney(w.wk,id)}));
+}
+function espnIdFor(id){
+  for(const r of Object.values(STATE.results||{})){ const g=r.golfers&&r.golfers[id]; if(g&&g.aid) return g.aid; }
+  try{ return JSON.parse(sessionStorage.getItem("fgl_aid")||"{}")[id]||null; }catch(e){ return null; }
+}
+async function findEspnId(id){
+  let aid=espnIdFor(id); if(aid) return aid;
+  const name=gname(id);
+  const j=await getJSON("https://site.web.api.espn.com/apis/common/v3/search?type=player&limit=10&query="+encodeURIComponent(name));
+  const hit=(j.items||[]).find(x=>x.sport==="golf" && slugName(x.displayName)===slugName(name)) || (j.items||[]).find(x=>x.sport==="golf");
+  aid=hit&&hit.id;
+  if(aid){ try{ const m=JSON.parse(sessionStorage.getItem("fgl_aid")||"{}"); m[id]=aid; sessionStorage.setItem("fgl_aid",JSON.stringify(m)); }catch(e){} }
+  return aid||null;
+}
+function openPlayer(id){
+  const p=allPool()[id]||{name:gname(id)}, me=myId();
+  const own=STATE.teams.find(t=>t.roster.includes(id));
+  const lw=leagueWeeksFor(id), total=lw.reduce((s,x)=>s+x.money,0);
+  const body=openPanel(p.name, `
+    <div class="stat-row">
+      <div><div class="stat-l">World ranking</div><div class="stat-v">${p.rank?"#"+esc(p.rank):"–"}</div></div>
+      <div><div class="stat-l">Fantasy team</div><div class="stat-v sm">${own?`<button class="tlink" data-team="${esc(own.id)}">${esc(own.name)}</button>`:"Free agent"}</div></div>
+      <div><div class="stat-l">Won in league events</div><div class="stat-v">${fmtMoney(total)}</div></div>
+    </div>
+    ${me&&!own&&STATE.draft.status==="done"?`<p><button class="btn small" id="pc-add">Add to my team</button></p>`:""}
+    <h3 class="card-title">PGA Tour season</h3><div id="pc-espn" class="note">Loading from ESPN…</div>
+    ${lw.length?`<h3 class="card-title" style="margin-top:18px">In this league's events</h3><table class="mini"><thead><tr><th>Event</th><th class="c">Finish</th><th class="num">Won</th></tr></thead><tbody>
+      ${lw.reverse().map(x=>`<tr><td>${esc(wkObj(x.w).event)}</td><td class="c">${esc(x.g.posText||"–")}</td><td class="num">${fmtMoney(x.money)}${moneyIsEstimate(x.w,id)?"*":""}</td></tr>`).join("")}</tbody></table>`:""}
+    <p class="note" style="margin-top:14px">World ranking as of the November 2026 OWGR. Season stats and recent results from ESPN.</p>`);
+  const add=body.querySelector("#pc-add"); if(add) add.onclick=()=>{ closePanel(); addPending=id; showTab("waivers"); };
+  (async()=>{
+    const box=body.querySelector("#pc-espn");
+    try{
+      const aid=await findEspnId(id); if(!aid) throw new Error("not found");
+      const j=await getJSON("https://site.web.api.espn.com/apis/common/v3/sports/golf/pga/athletes/"+encodeURIComponent(aid)+"/overview");
+      if(!box.isConnected) return;
+      const st=j.statistics||{}, labels=st.labels||[], split=(st.splits||[]).find(s=>/PGA/i.test(s.displayName))||(st.splits||[])[0];
+      const val=l=>{ const i=labels.indexOf(l); return split&&i>=0?split.stats[i]:"–"; };
+      const evs=(((j.recentTournaments||[])[0]||{}).eventsStats||[]).slice(0,5);
+      box.className="";
+      box.innerHTML=`<div class="stat-row">
+          <div><div class="stat-l">${esc(st.displayName||"Season")} earnings</div><div class="stat-v">${esc(val("EARNINGS"))}</div></div>
+          <div><div class="stat-l">Events · cuts</div><div class="stat-v sm">${esc(val("EVENTS"))} · ${esc(val("CUTS"))}</div></div>
+          <div><div class="stat-l">Top 10s · wins</div><div class="stat-v sm">${esc(val("TOP10"))} · ${esc(val("WINS"))}</div></div>
+        </div>
+        <h3 class="card-title">Last ${evs.length||5} tournaments</h3>
+        ${evs.length?`<table class="mini"><thead><tr><th>Date</th><th>Event</th><th class="c">Finish</th><th class="c">Score</th></tr></thead><tbody>
+          ${evs.map(e=>{ const c=((e.competitions||[])[0]||{}).competitors||[]; const k=c[0]||{}; const s=k.status||{}; const t=(s.type&&s.type.name)||"";
+            const fin=/CUT/.test(t)?'<span class="under">MC</span>':/WD/.test(t)?"WD":esc((s.position&&s.position.displayName)||"–");
+            return `<tr><td class="faint">${esc(fmtDate(e.date))}</td><td>${esc(e.shortName||e.name)}</td><td class="c">${fin}</td><td class="c">${k.score?scoreHtml(toInt(k.score.displayValue)):"–"}</td></tr>`; }).join("")}</tbody></table>`:'<div class="note">No recent PGA Tour events.</div>'}`;
+    }catch(e){ if(box.isConnected) box.textContent="Couldn't load ESPN stats right now."; }
+  })();
+}
+function openTeam(tid){
+  const t=team(tid); if(!t) return;
+  const st=standings(), rank=st.findIndex(r=>r.t.id===tid)+1, row=st[rank-1];
+  const missed=missedWeeks(tid), ew=editWk();
+  const hist=SCHED.filter(w=>weekState(w.wk)!=="upcoming" && teamPlaysWeek(tid,w.wk)).map(w=>{
+    const g=matchupsFor(w.wk).find(x=>x.a===tid||x.b===tid)||{}; const opp=g.a===tid?g.b:g.a;
+    const mine=teamWeekMoney(tid,w.wk), theirs=opp?teamWeekMoney(opp,w.wk):0;
+    const r = weekState(w.wk)!=="final"||!opp ? "Live" : mine>theirs?"W":mine<theirs?"L":(g.playoff?(g.seedOf(tid)<g.seedOf(opp)?"W":"L"):"T");
+    return {w:w.wk, opp, mine, theirs, r, sub:lineupSubmitted(tid,w.wk)};
+  }).reverse();
+  openPanel(t.name, `
+    <p class="muted" style="margin-top:-6px">${esc(t.owner)}${tid===myId()?' <span class="chip-you">You</span>':""}</p>
+    <div class="stat-row">
+      <div><div class="stat-l">Standing</div><div class="stat-v">${rank}${["th","st","nd","rd"][(rank%100>10&&rank%100<14)?0:(rank%10<4?rank%10:0)]}</div></div>
+      <div><div class="stat-l">Record</div><div class="stat-v">${row.w}-${row.l}${row.tie?"-"+row.tie:""}</div></div>
+      <div><div class="stat-l">Season money</div><div class="stat-v">${fmtMoney(row.money)}</div></div>
+      <div><div class="stat-l">Missed lineups</div><div class="stat-v ${missed.length?"under":""}">${missed.length}</div></div>
+    </div>
+    ${missed.length?`<p class="note">Missed: ${missed.map(w=>esc(wkLabel(w))+" ("+esc(wkObj(w).event)+")").join(", ")}</p>`:""}
+    ${ew&&STATE.draft.status==="done"?`<p class="note">${esc(wkLabel(ew))} lineup: ${lineupSubmitted(tid,ew)?'<b style="color:var(--accent)">submitted</b>':'<b class="under">not submitted yet</b>'}</p>`:""}
+    <h3 class="card-title">Roster</h3>
+    ${t.roster.length?`<table class="mini"><thead><tr><th>Golfer</th><th class="num">World</th><th class="num">Won for league</th></tr></thead><tbody>
+      ${t.roster.map(id=>{ const won=leagueWeeksFor(id).reduce((s,x)=>s+x.money,0); return `<tr><td>${plink(id)}</td><td class="num">${esc((STATE.pool[id]||{}).rank||"–")}</td><td class="num">${fmtMoney(won)}</td></tr>`; }).join("")}</tbody></table>`:'<div class="note">Roster fills during the draft.</div>'}
+    <h3 class="card-title" style="margin-top:18px">Results</h3>
+    ${hist.length?`<table class="mini"><thead><tr><th>Week</th><th>Opponent</th><th class="num">Score</th><th class="c">Result</th></tr></thead><tbody>
+      ${hist.map(h=>`<tr><td>${esc(wkLabel(h.w))}<div class="faint" style="font-size:12px">${esc(wkObj(h.w).event)}</div></td>
+        <td>${h.opp?`<button class="tlink" data-team="${esc(h.opp)}">${esc(team(h.opp).name)}</button>`:"TBD"}</td>
+        <td class="num">${fmtMoney(h.mine)}<div class="faint" style="font-size:12px">${fmtMoney(h.theirs)}</div></td>
+        <td class="c">${h.r==="W"?'<span class="res w">W</span>':h.r==="L"?'<span class="res l">L</span>':h.r==="T"?'<span class="res l">T</span>':'<span class="tag live">Live</span>'}${h.sub?"":'<div class="under" style="font-size:11px">no lineup</div>'}</td></tr>`).join("")}</tbody></table>`:'<div class="note">No games played yet.</div>'}`);
+}
+
 /* two-tap confirm (browser confirm() is blocked in the viewer) */
 function armed(btn, label, fn){
   if(btn.dataset.armed){ fn(); return; }
@@ -523,9 +654,15 @@ function renderHome(){
       <div class="muted">${esc(o.course)} · ${live?esc(res(showW).round||"In progress"):("lineups lock "+esc(fmtLock(o.lockAt)))}</div></div>
       <button class="btn" data-go="${live?"matchups":"myteam"}">${live?"Live matchups":"Set my lineup"}</button>`;
   }
-  const rows = st.map((r,i)=>`<tr class="${r.t.id===myId()?"me":""} ${i===5?"cutline":""}">
-      <td class="mono faint">${i+1}</td><td>${teamCell(r.t)}</td>
-      <td class="num">${r.w}-${r.l}${r.tie?"-"+r.tie:""}</td><td class="num">${fmtMoney(r.money)}</td></tr>`).join("");
+  const cut = hasPlayoffs() ? 5 : -1;
+  const rows = st.map((r,i)=>{ const miss=missedWeeks(r.t.id).length; return `<tr class="${r.t.id===myId()?"me":""} ${i===cut?"cutline":""}">
+      <td class="mono faint">${i+1}</td><td><button class="tlink" data-team="${esc(r.t.id)}" aria-label="Open ${esc(r.t.name)}">${teamCell(r.t)}</button></td>
+      <td class="num">${r.w}-${r.l}${r.tie?"-"+r.tie:""}</td><td class="num">${fmtMoney(r.money)}</td><td class="num ${miss?"under":"faint"}">${miss}</td></tr>`; }).join("");
+  const me=myId(), ewk=editWk();
+  const remind = (STATE.draft.status==="done" && me && ewk && !lineupSubmitted(me,ewk) && teamPlaysWeek(me,ewk))
+    ? `<div class="card pad" style="margin-bottom:18px;border-left:6px solid var(--red);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+        <div><b>You haven't submitted a lineup for ${esc(wkLabel(ewk))}.</b> <span class="muted">Locks ${esc(fmtLock(wkObj(ewk).lockAt))}.</span></div>
+        <button class="btn small" data-go="myteam">Submit lineup</button></div>` : "";
   // top earners this week
   let side="";
   const lw = cw && weekState(cw)!=="upcoming" ? cw : null;
@@ -533,16 +670,16 @@ function renderHome(){
     const list=[]; STATE.teams.forEach(t=>lineup(t.id,lw).forEach(id=>list.push({id,t})));
     list.sort((a,b)=>golferMoney(lw,b.id)-golferMoney(lw,a.id));
     side = `<h3 class="card-title">${esc(wkLabel(lw))} · top earners</h3>` + (list.slice(0,8).map(x=>{const g=res(lw).golfers[x.id]||{};
-      return `<div class="lb-row"><span class="lb-pos">${esc(g.posText||"–")}</span><span class="lb-name">${esc(gname(x.id))} <span class="faint" style="font-size:11.5px">· ${esc(x.t.owner)}</span></span><span class="lb-money">${fmtMoney(golferMoney(lw,x.id))}</span></div>`;}).join("") || '<div class="note">No scores yet.</div>');
+      return `<div class="lb-row"><span class="lb-pos">${esc(g.posText||"–")}</span><span class="lb-name">${plink(x.id)} <span class="faint" style="font-size:11.5px">· ${esc(x.t.owner)}</span></span><span class="lb-money">${fmtMoney(golferMoney(lw,x.id))}</span></div>`;}).join("") || '<div class="note">No scores yet.</div>');
   } else {
     side = `<h3 class="card-title">How it works</h3><div class="note" style="font-size:13.5px;line-height:1.6">
-      Draft 6 golfers. Each week, start 4 before Thursday 7:00 AM ET. Your score is the real prize money your 4 starters win; the bigger total wins the head-to-head matchup.
+      Draft 6 golfers. Each week, submit 4 starters before Thursday 7:00 AM ET (lineups don't carry over, and a missed lineup scores $0). Your score is the real prize money your 4 starters win; the bigger total wins the head-to-head matchup.
       ${REG_LAST} regular-season weeks, then the top 6 make the playoffs (seeds 1–2 get a bye) over the FedEx St. Jude, BMW and TOUR Championship.</div>`;
   }
-  el.innerHTML = `<div class="card pad hero">${hero}</div>
+  el.innerHTML = `${remind}<div class="card pad hero">${hero}</div>
     <div class="grid2">
-      <div class="card" style="overflow-x:auto"><table><thead><tr><th>#</th><th>Team</th><th class="num">Record</th><th class="num">Money</th></tr></thead><tbody>${rows}</tbody></table>
-        <div class="note" style="padding:8px 14px 12px">Top 6 make the playoffs (above the red line). Ties in record are broken by season money.</div></div>
+      <div class="card" style="overflow-x:auto"><table><thead><tr><th>#</th><th>Team</th><th class="num">Record</th><th class="num">Money</th><th class="num" title="Missed lineups">Missed</th></tr></thead><tbody>${rows}</tbody></table>
+        <div class="note" style="padding:8px 14px 12px">Tap a team to see its roster and results. ${hasPlayoffs()?"Top 6 make the playoffs (above the red line). ":""}Ties in record are broken by season money. Missed = weeks with no lineup submitted.</div></div>
       <div class="card pad">${side}</div>
     </div>`;
 }
@@ -565,21 +702,21 @@ function renderMatchups(){
       ra = win? `<span class="res ${win===g.a?"w":"l"}">${win===g.a?"W":"L"}</span>`:'<span class="res l">T</span>';
       rb = win? `<span class="res ${win===g.b?"w":"l"}">${win===g.b?"W":"L"}</span>`:'<span class="res l">T</span>'; }
     const seed = id => g.playoff? ` <span class="faint">#${g.seedOf(id)}</span>`:"";
-    const lineupHtml = id=>{ const l=lineup(id,w); if(!l.length) return '<div class="note" style="padding:10px 12px">No lineup set</div>';
+    const lineupHtml = id=>{ const l=lineup(id,w); if(!l.length) return `<div class="note" style="padding:10px 12px">${locked(w)?'<span class="under">No lineup submitted · $0</span>':"Lineup not submitted yet"}</div>`;
       const rows = l.map(gid=>{
         const g=res(w).golfers[gid], out=!g&&st!=="upcoming", cut=g&&["cut","wd","dq"].includes(g.status);
         const pos = !g ? (out?"—":"") : cut ? `<span class="under">${esc(g.status==="cut"?"MC":g.status.toUpperCase())}</span>` : esc(g.posText||"");
         const thru = !g||cut ? "" : (g.thru==="F"||g.status==="done") ? "F" : (g.thru!=null&&g.thru!=="" ? esc(g.thru) : "");
         const money = st==="upcoming" ? "" : fmtMoney(golferMoney(w,gid))+(moneyIsEstimate(w,gid)?"*":"");
-        return `<tr class="${cut||out?"dim":""}"><td class="g">${esc(gname(gid))}${out?'<span class="nf">not in field</span>':""}</td>
+        return `<tr class="${cut||out?"dim":""}"><td class="g">${plink(gid)}${out?'<span class="nf">not in field</span>':""}</td>
           <td class="c">${pos}</td><td class="c">${g&&!cut?scoreHtml(g.toPar):""}</td><td class="c">${g&&!cut?scoreHtml(g.today):""}</td><td class="c">${thru}</td><td class="m">${money}</td></tr>`; }).join("");
       return `<table class="sc"><thead><tr><th>Golfer</th><th class="c">Pos</th><th class="c">Tot</th><th class="c">Rd</th><th class="c">Thru</th><th class="m">Won</th></tr></thead><tbody>${rows}</tbody></table>`; };
     const me=myId();
     return `<div class="card mm">
       <div class="mm-teams">
-        <div class="mm-side"><span class="tname">${esc(A.name)}${seed(g.a)}${A.id===me?'<span class="chip-you">You</span>':''}${ra}</span><span class="towner">${esc(A.owner)}</span><span class="mm-money">${fmtMoney(ma)}</span></div>
+        <div class="mm-side"><span class="tname"><button class="tlink" data-team="${esc(A.id)}">${esc(A.name)}</button>${seed(g.a)}${A.id===me?'<span class="chip-you">You</span>':''}${ra}</span><span class="towner">${esc(A.owner)}</span><span class="mm-money">${fmtMoney(ma)}</span></div>
         <span class="faint">vs</span>
-        <div class="mm-side right"><span class="tname">${rb}${esc(B.name)}${seed(g.b)}${B.id===me?'<span class="chip-you">You</span>':''}</span><span class="towner">${esc(B.owner)}</span><span class="mm-money">${fmtMoney(mb)}</span></div>
+        <div class="mm-side right"><span class="tname">${rb}<button class="tlink" data-team="${esc(B.id)}">${esc(B.name)}</button>${seed(g.b)}${B.id===me?'<span class="chip-you">You</span>':''}</span><span class="towner">${esc(B.owner)}</span><span class="mm-money">${fmtMoney(mb)}</span></div>
       </div>
       <div class="mm-bar"><i style="width:${(ma/tot*100).toFixed(1)}%;background:${esc(A.color)}"></i><i style="width:${(mb/tot*100).toFixed(1)}%;background:${esc(B.color)}"></i></div>
       <div class="mm-lineups"><div><div class="side-label">${esc(A.owner)}</div>${lineupHtml(g.a)}</div><div><div class="side-label">${esc(B.owner)}</div>${lineupHtml(g.b)}</div></div>
@@ -623,18 +760,22 @@ function renderMyTeam(){
       ${l.map(id=>`<div class="lb-row"><span class="lb-name">${esc(gname(id))} <span class="faint" style="font-size:12px">· ${golferLineHtml(cw,id)}</span></span><span class="lb-money">${fmtMoney(golferMoney(cw,id))}</span></div>`).join("")||'<div class="note">No lineup was set.</div>'}</div>`;
   }
   if(!ew){ el.innerHTML = head + liveBlock + '<div class="card empty">The season is over. Thanks for playing!</div>'; bindMyHead(el,t); return; }
-  if(!draftLineup || draftLineup.wk!==ew) draftLineup={wk:ew, ids:lineup(me,ew)};
+  const submitted = lineupSubmitted(me,ew);
+  if(!draftLineup || draftLineup.wk!==ew) draftLineup={wk:ew, ids: submitted ? lineup(me,ew) : lastLineup(me,ew)};
   const act=draftLineup.ids, o=wkObj(ew);
   const inPlayoffs = o.kind!=="reg";
-  const saved = JSON.stringify(lineup(me,ew))===JSON.stringify(act);
+  const saved = submitted && JSON.stringify(lineup(me,ew))===JSON.stringify(act);
+  const missed = missedWeeks(me).length;
   el.innerHTML = head + liveBlock + `
-    <div class="card bar"><div><div class="tname">Lineup for ${esc(wkLabel(ew))} · ${esc(o.event)} ${evTag(o)}</div>
-      <div class="note">Locks ${esc(fmtLock(o.lockAt))}. Your lineup carries over week to week until you change it.${inPlayoffs?" Only playoff teams' lineups count.":""}</div></div>
+    <div class="card bar"><div><div class="tname">Lineup for ${esc(wkLabel(ew))} · ${esc(o.event)} ${evTag(o)}
+        ${submitted?(saved?'<span class="tag sig">Submitted</span>':'<span class="tag live">Changes not submitted</span>'):'<span class="tag live">Not submitted</span>'}</div>
+      <div class="note">Locks ${esc(fmtLock(o.lockAt))}. Lineups don't carry over: submit one every week or you score $0 and it counts as a missed lineup.${!submitted&&act.length?" Pre-filled with last week's starters.":""}${inPlayoffs?" Only playoff teams' lineups count.":""}
+        <br>Missed lineups this season: <b class="${missed?"under":""}">${missed}</b></div></div>
       <div style="display:flex;gap:10px;align-items:center"><span class="mono"><b style="color:var(--accent)">${act.length}</b> / ${ACTIVE_MAX} active</span>
-      <button class="btn small" id="save-lineup" ${saved?"disabled":""}>${saved?"Saved":"Save lineup"}</button></div></div>
+      <button class="btn small" id="save-lineup" ${saved||!act.length?"disabled":""}>${saved?"Submitted ✓":"Submit lineup"}</button></div></div>
     <div class="roster-grid">${t.roster.map(id=>{
       const on=act.includes(id), dis=!on&&act.length>=ACTIVE_MAX, p=STATE.pool[id]||{};
-      return `<div class="card golfer-card ${on?"on":""}"><div class="gc-top"><div><div class="gname">${esc(gname(id))}</div><div class="gmeta">World #${esc(p.rank||"–")}</div></div></div>
+      return `<div class="card golfer-card ${on?"on":""}"><div class="gc-top"><div><div class="gname">${plink(id)}</div><div class="gmeta">World #${esc(p.rank||"–")}</div></div></div>
         <label class="toggle-row"><span>${on?"Active":"Bench"}</span><span class="switch"><input type="checkbox" data-tog="${esc(id)}" ${on?"checked":""} ${dis?"disabled":""} aria-label="Start ${esc(gname(id))}"><span class="track"></span><span class="thumb"></span></span></label></div>`;}).join("")}</div>`;
   bindMyHead(el,t);
   el.querySelectorAll("[data-tog]").forEach(cb=>cb.onchange=()=>{
@@ -643,7 +784,8 @@ function renderMyTeam(){
   });
   el.querySelector("#save-lineup").onclick=()=>{
     const ids=draftLineup.ids.slice(), wk=ew;
-    commit(s=>{ if(nowMs()>=Date.parse(s.schedule[wk-1].lockAt)) throw new Error("That week is locked."); s.lineups[wk]=s.lineups[wk]||{}; s.lineups[wk][me]=ids; }, "Lineup saved for "+wkLabel(wk)+".");
+    if(!ids.length){ toast("Pick at least one golfer."); return; }
+    commit(s=>{ if(nowMs()>=Date.parse(s.schedule[wk-1].lockAt)) throw new Error("That week is locked."); s.lineups[wk]=s.lineups[wk]||{}; s.lineups[wk][me]=ids; }, "Lineup submitted for "+wkLabel(wk)+(ids.length<ACTIVE_MAX?` (only ${ids.length} of ${ACTIVE_MAX} starters)`:"")+".");
   };
 }
 function bindMyHead(el,t){
@@ -701,7 +843,7 @@ function renderDraft(){
     poolHtml=`<div class="card" style="overflow-x:auto"><div class="pad" style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;align-items:center;padding-bottom:6px">
         <h3 class="card-title" style="margin:0">Available golfers</h3><input type="search" id="dsearch" placeholder="Search golfers" value="${esc(draftSearch)}" aria-label="Search golfers"></div>
       <table><thead><tr><th class="num">World</th><th>Golfer</th><th></th></tr></thead><tbody>
-      ${avail.map(([id,p])=>`<tr><td class="num">${p.rank}</td><td>${esc(p.name)}</td><td style="text-align:right">${canPick?`<button class="btn small" data-draft="${esc(id)}">${oc.tid===me?"Draft":"Draft for "+esc(team(oc.tid).owner)}</button>`:""}</td></tr>`).join("")}
+      ${avail.map(([id,p])=>`<tr><td class="num">${p.rank}</td><td>${plink(id)}</td><td style="text-align:right">${canPick?`<button class="btn small" data-draft="${esc(id)}">${oc.tid===me?"Draft":"Draft for "+esc(team(oc.tid).owner)}</button>`:""}</td></tr>`).join("")}
       </tbody></table><div class="note" style="padding:8px 14px 12px">Showing up to 60 · ranked by Official World Golf Ranking (Nov 2026).</div></div>`;
   }
   el.innerHTML=`<div class="section-head"><div><h2>Draft room</h2><p>8 teams · ${d.rounds} rounds · snake order</p></div></div>${top}${board}${poolHtml}`;
@@ -719,8 +861,6 @@ function renderDraft(){
       st.draft.picks.push({t:slot,g:gid}); st.teams.find(x=>x.id===slot).roster.push(gid);
       if(st.draft.picks.length>=st.draft.order.length*st.draft.rounds){
         st.draft.status="done";
-        st.lineups[1]=st.lineups[1]||{};
-        st.teams.forEach(t=>{ if(!st.lineups[1][t.id]) st.lineups[1][t.id]=t.roster.slice(0,4); });
       }
     }, gname(gid)+" drafted.");
   });
@@ -734,14 +874,17 @@ function renderWaivers(){
   const me=myId(), taken=rostered(), cw=currentWk();
   const q=wSearch.toLowerCase();
   const lastW = cw && weekState(cw)!=="upcoming" ? cw : null;
-  const list=Object.entries(allPool()).filter(([id,p])=>!taken.has(id)&&(!q||p.name.toLowerCase().includes(q))).sort((a,b)=>(a[1].rank||999)-(b[1].rank||999)).slice(0,80);
+  const owner={}; STATE.teams.forEach(tm=>tm.roster.forEach(id=>owner[id]=tm));
+  // with a search, show every matching golfer (owned ones marked); without one, just free agents
+  const list=Object.entries(allPool()).filter(([id,p])=> q ? p.name.toLowerCase().includes(q) : !taken.has(id)).sort((a,b)=>(a[1].rank||999)-(b[1].rank||999)).slice(0,80);
   const t=me?team(me):null;
   el.innerHTML=`<div class="section-head"><div><h2>Waiver wire</h2><p>First come, first served. Rosters hold ${ROSTER_SIZE}, so adding means dropping.${me?"":" Pick your team on My Team to make moves."}</p></div>
-      <input type="search" id="wsearch" placeholder="Search golfers" value="${esc(wSearch)}" aria-label="Search free agents"></div>
+      <input type="search" id="wsearch" placeholder="Search any golfer" value="${esc(wSearch)}" aria-label="Search golfers" style="min-width:240px"></div>
+    ${q?`<p class="note" style="margin:-6px 0 12px">${list.length} golfer${list.length===1?"":"s"} matching “${esc(wSearch)}”, including ones already on a team. Tap a name for their card.</p>`:'<p class="note" style="margin:-6px 0 12px">Free agents by world ranking. Search to find anyone. Tap a name for their card.</p>'}
     ${addPending&&t?`<div class="card pad" style="margin-bottom:14px"><b>Add ${esc(gname(addPending))}</b> — drop who?
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${t.roster.map(id=>`<button class="btn ghost small" data-drop="${esc(id)}">${esc(gname(id))}</button>`).join("")}<button class="btn danger small" id="cancel-add">Cancel</button></div></div>`:""}
     <div class="card" style="overflow-x:auto"><table><thead><tr><th class="num">World</th><th>Golfer</th>${lastW?`<th>${esc(wkObj(lastW).event)}</th><th class="num">Won</th>`:""}<th></th></tr></thead><tbody>
-    ${list.map(([id,p])=>`<tr><td class="num">${p.rank||"–"}</td><td>${esc(p.name)}</td>${lastW?`<td class="faint">${esc(golferLine(lastW,id))}</td><td class="num">${fmtMoney(golferMoney(lastW,id))}</td>`:""}<td style="text-align:right">${me?`<button class="btn small" data-add="${esc(id)}">Add</button>`:""}</td></tr>`).join("")}
+    ${list.map(([id,p])=>{ const own=owner[id]; return `<tr><td class="num">${p.rank||"–"}</td><td>${plink(id)}${own?` <span class="tag">${own.id===me?"Your team":esc(own.owner)}</span>`:""}</td>${lastW?`<td class="faint">${esc(golferLine(lastW,id))}</td><td class="num">${fmtMoney(golferMoney(lastW,id))}</td>`:""}<td style="text-align:right">${me&&!own?`<button class="btn small" data-add="${esc(id)}">Add</button>`:""}</td></tr>`; }).join("")||'<tr><td colspan="5" class="faint">No golfers match.</td></tr>'}
     </tbody></table></div>
     <div class="card pad" style="margin-top:16px"><h3 class="card-title">Recent moves</h3>${(STATE.transactions||[]).slice(-10).reverse().map(x=>`<div class="lb-row"><span class="lb-name">${esc(team(x.t).owner)} added <b>${esc(gname(x.add))}</b>, dropped ${esc(gname(x.drop))}</span><span class="faint" style="font-size:12px">${esc(fmtDate(x.at))}</span></div>`).join("")||'<div class="note">None yet.</div>'}</div>`;
   const s=el.querySelector("#wsearch"); s.oninput=()=>{ wSearch=s.value; renderWaivers(); const s2=document.getElementById("wsearch"); s2.focus(); s2.setSelectionRange(s2.value.length,s2.value.length); };
@@ -753,9 +896,8 @@ function renderWaivers(){
     commit(st=>{
       if(st.teams.some(x=>x.roster.includes(add))) throw new Error(gname(add)+" was just picked up by someone else.");
       const tm=st.teams.find(x=>x.id===tid); if(!tm.roster.includes(drop)) throw new Error("Roster changed — refresh.");
-      // keep this team's upcoming lineup explicit so the swap doesn't shift earlier weeks
-      if(ew){ const cur=(function(){ for(let k=ew;k>=1;k--){ const l=st.lineups[k]&&st.lineups[k][tid]; if(l) return l.slice(); } return []; })();
-        st.lineups[ew]=st.lineups[ew]||{}; st.lineups[ew][tid]=cur.filter(x=>x!==drop); }
+      // a dropped golfer comes out of this team's submitted lineup for the upcoming week
+      if(ew && st.lineups[ew] && st.lineups[ew][tid]) st.lineups[ew][tid]=st.lineups[ew][tid].filter(x=>x!==drop);
       tm.roster=tm.roster.map(x=>x===drop?add:x);
       st.transactions=st.transactions||[]; st.transactions.push({t:tid,add,drop,at:new Date().toISOString()});
     }, "Added "+gname(add)+", dropped "+gname(drop)+".");
