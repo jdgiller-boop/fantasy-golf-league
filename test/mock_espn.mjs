@@ -22,7 +22,7 @@ http.createServer((req, res) => {
       status: { type: { state: post ? "post" : "in", completed: post, description: post ? "Final" : "In Progress" } },
       competitions: [{ competitors: [
         comp("Scottie Scheffler", "1", "-15", st, post ? 18 : 12, post ? 4 : 3, "-6", post ? 1656000 : 0),
-        comp("Ludvig Åberg", "T2", "-12", st, post ? 18 : 9, post ? 4 : 3, "-3", post ? 820000 : 0),
+        comp("Ludvig Åberg", "T2", post ? "-12" : "E", st, post ? 18 : 9, post ? 4 : 3, "-3", post ? 820000 : 0),
         comp("Nico Echavarria", "T2", "-12", st, post ? 18 : 14, post ? 4 : 3, "E", post ? 820000 : 0),
         comp("Joe Nobody", "4", "-10", st, post ? 18 : 18, post ? 4 : 3, "+1", post ? 450000 : 0),
         comp("Rory McIlroy", "T5", "-9", st, post ? 18 : 5, post ? 4 : 3, "-2", post ? 300000 : 0),

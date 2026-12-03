@@ -419,6 +419,12 @@ function poolIdFor(name){
   return s;
 }
 const toInt = v => { if(v==null) return null; const s=String(v).trim(); if(s==="E") return 0; const n=parseInt(s.replace("+",""),10); return Number.isFinite(n)?n:null; };
+// ESPN's competitor "score" lags for golfers mid-round (shows E), so add up the per-round to-par scores instead.
+function totalToPar(c){
+  const rounds=(c.linescores||[]).map(l=>toInt(l.displayValue)).filter(v=>v!==null);
+  if(rounds.length) return rounds.reduce((a,b)=>a+b,0);
+  return toInt(c.score&&(c.score.displayValue??c.score.value));
+}
 function parseLeaderboard(lb, w, prev){
   const ev=(lb.events||[])[0]; if(!ev) return null;
   const comp=(ev.competitions||[])[0]; if(!comp) return null;
@@ -444,7 +450,7 @@ function parseLeaderboard(lb, w, prev){
       const name=a.displayName||a.fullName||[a.firstName,a.lastName].filter(Boolean).join(" "); if(!name) continue;
       const out=["cut","wd","dq"].includes(status);
       const g={ name, aid: a.id?String(a.id):undefined, pos: out?null:pos, posText: status==="cut"?"CUT":status==="wd"?"WD":status==="dq"?"DQ":posText,
-        toPar: toInt(c.score&&(c.score.displayValue??c.score.value)), today: ls?toInt(ls.displayValue):null, thru, status, tieCount: posCount[posText]||1 };
+        toPar: totalToPar(c), today: ls?toInt(ls.displayValue):null, thru, status, tieCount: posCount[posText]||1 };
       if(state==="post"&&earnings>0) g.money=Math.round(w.team&&!c.roster?earnings/2:earnings);
       if(state==="post"&&out) g.money=0;
       golfers[poolIdFor(name)]=g;
