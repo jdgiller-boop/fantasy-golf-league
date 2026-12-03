@@ -123,6 +123,7 @@ async function saveResults(req, env, lg) {
   const prevRow = await env.DB.prepare("SELECT json FROM results_lg WHERE lg=? AND wk=?").bind(lg, wk).first();
   const prev = prevRow ? JSON.parse(prevRow.json) : null;
   if (prev && prev.status === "final") return json({ ok: true, kept: "final" });
+  if (prev && (Number(prev.pv) || 1) > (Number(r.pv) || 1)) return json({ ok: true, kept: "newer_parser" }); // stale tab running old page code
   if (prev && r.status === "in" && prev.status === "in" && roundNum(r) && roundNum(r) < roundNum(prev)) return json({ ok: true, kept: "newer" });
   if (prev && r.status === "upcoming" && prev.status !== "upcoming") return json({ ok: true, kept: "newer" });
   r.updatedAt = new Date().toISOString();

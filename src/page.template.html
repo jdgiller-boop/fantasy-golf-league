@@ -404,6 +404,7 @@ const ESPN = (typeof window.__ESPN_BASE === "string") ? {
   : { scoreboard: "https://site.api.espn.com/apis/site/v2/sports/golf/pga/scoreboard",
       leaderboard: id => "https://site.api.espn.com/apis/site/v2/sports/golf/leaderboard?event=" + encodeURIComponent(id) };
 const DAYMS = 864e5, FINALIZE_AFTER = 48*3600e3, SCORE_TTL = 60e3;
+const PARSER_VERSION = 2; // bump when parsing changes so older open tabs can't overwrite better data
 const NICK = { nico:"nicolas", sam:"samuel", ben:"benjamin", johnny:"john", rico:"richard", zach:"zachary", matt:"matthew", mike:"michael", tom:"thomas", alex:"alexander", chris:"christopher", nick:"nicholas" };
 function slugName(n){ return String(n||"").normalize("NFKD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/ø/g,"o").replace(/[^a-z0-9]/g,""); }
 function poolIdFor(name){
@@ -480,7 +481,7 @@ async function refreshScores(){
       const s=Date.parse(w.start+"T00:00:00-05:00"), prev=res(w.wk);
       if(prev.status==="final") continue;
       if(now<s-6*3600e3 || now>s+15*DAYMS) continue;              // only this week, or a recent week not yet final
-      if(prev.updatedAt && now-Date.parse(prev.updatedAt)<SCORE_TTL) continue; // someone just refreshed it
+      if(prev.updatedAt && now-Date.parse(prev.updatedAt)<SCORE_TTL && (prev.pv||1)>=PARSER_VERSION) continue; // someone just refreshed it
       todo.push(w);
     }
     if(!todo.length) return;
@@ -497,7 +498,7 @@ async function refreshScores(){
       const parsed=parseLeaderboard(await getJSON(ESPN.leaderboard(id)), w, prev);
       if(!parsed) continue;
       if(prev&&prev.status!=="upcoming"&&parsed.status==="upcoming") continue;
-      parsed.updatedAt=new Date(nowMs()).toISOString();
+      parsed.updatedAt=new Date(nowMs()).toISOString(); parsed.pv=PARSER_VERSION;
       STATE.results=STATE.results||{}; STATE.results[w.wk]=parsed; STATE.updatedAt=parsed.updatedAt;
       fetch(API("/api/results"),{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({wk:w.wk,result:parsed})}).catch(()=>{});
     }
